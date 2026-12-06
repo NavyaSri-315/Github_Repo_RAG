@@ -1,6 +1,7 @@
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -54,6 +55,15 @@ IGNORED_EXTENSIONS = {
 MAX_FILE_BYTES = 200_000
 
 
+def _remove_readonly(func, path, _exc_info) -> None:
+    """Clear read-only attribute on Windows so rmtree can remove Git objects."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
 def repo_id_from_url(repo_url: str) -> str:
     """Create a deterministic identifier from a GitHub repository URL."""
     normalized = repo_url.strip().rstrip("/")
@@ -67,15 +77,20 @@ def clone_repo(repo_url: str, temp_base: str = "./temp_repos") -> Path:
     """Shallow-clone the latest snapshot of a GitHub repo into a temporary folder."""
     target_dir = Path(temp_base) / repo_id_from_url(repo_url)
     if target_dir.exists():
+        shutil.rmtree(target_dir, onerror=_remove_readonly)
+    if target_dir.exists():
         shutil.rmtree(target_dir, ignore_errors=True)
     target_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run(
+    result = subprocess.run(
         ["git", "clone", "--depth", "1", repo_url, str(target_dir)],
-        check=True,
         capture_output=True,
         text=True,
     )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git clone failed (exit {result.returncode}): {result.stderr.strip() or result.stdout.strip()}"
+        )
     return target_dir
 
 
@@ -84,7 +99,6 @@ def load_repo_files(repo_dir: Path) -> list[dict]:
     files: list[dict] = []
 
     for root, dirs, filenames in os.walk(repo_dir):
-        # Prune ignored directories in-place so os.walk never enters them
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
 
         for fname in filenames:
@@ -118,4 +132,4 @@ def load_repo_files(repo_dir: Path) -> list[dict]:
 def cleanup_temp_repo(repo_dir: Path | None) -> None:
     """Delete the temporary cloned repository directory to save SSD space."""
     if repo_dir and repo_dir.exists():
-        shutil.rmtree(repo_dir, ignore_errors=True)
+        shutil.rmtree(repo_dir, onerror=_remove_readonly)

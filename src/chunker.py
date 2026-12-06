@@ -1,57 +1,46 @@
-from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
-
-EXTENSION_TO_LANGUAGE: dict[str, Language] = {
-    ".py": Language.PYTHON,
-    ".js": Language.JS,
-    ".jsx": Language.JS,
-    ".ts": Language.TS,
-    ".tsx": Language.TS,
-    ".java": Language.JAVA,
-    ".go": Language.GO,
-    ".rs": Language.RUST,
-    ".cpp": Language.CPP,
-    ".c": Language.C,
-    ".cs": Language.CSHARP,
-    ".rb": Language.RUBY,
-    ".php": Language.PHP,
-    ".md": Language.MARKDOWN,
-    ".html": Language.HTML,
-}
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
-def chunk_files(
-    files: list[dict],
+def chunk_documents(
+    documents: list[dict],
     chunk_size: int = 1000,
     chunk_overlap: int = 150,
 ) -> list[dict]:
-    """Split repository files into overlapping chunks with file context and metadata."""
-    chunks: list[dict] = []
-    fallback_splitter = RecursiveCharacterTextSplitter(
+    """Split ingested files into overlapping chunks with metadata."""
+    default_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
+        separators=["\n\n", "\n", " ", ""],
+    )
+    doc_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=2200,
+        chunk_overlap=300,
+        separators=["\n## ", "\n### ", "\n\n", "\n", " ", ""],
     )
 
-    for file_item in files:
-        file_path = file_item["file_path"]
-        ext = file_item["ext"]
-        content = file_item["content"]
+    chunks: list[dict] = []
+    for doc in documents:
+        raw_text = doc.get("text")
+        if raw_text is None:
+            raw_text = doc.get("content", "")
+        text = raw_text if isinstance(raw_text, str) else str(raw_text)
+        if not text.strip():
+            continue
 
-        lang = EXTENSION_TO_LANGUAGE.get(ext)
-        if lang is not None:
-            splitter = RecursiveCharacterTextSplitter.from_language(
-                language=lang,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-        else:
-            splitter = fallback_splitter
+        ext = doc.get("ext", "").lower()
+        file_path = doc.get("file_path", "unknown")
+        is_doc = (
+            ext in {".md", ".markdown", ".rst", ".txt"}
+            or "readme" in file_path.lower()
+        )
+        splitter = doc_splitter if is_doc else default_splitter
 
-        pieces = splitter.split_text(content)
-        for idx, piece in enumerate(pieces):
+        parts = splitter.split_text(text)
+        for idx, part in enumerate(parts):
             chunks.append(
                 {
                     "id": f"{file_path}::chunk_{idx}",
-                    "text": f"File: {file_path}\n\n{piece}",
+                    "text": part,
                     "metadata": {
                         "file_path": file_path,
                         "ext": ext,
@@ -59,5 +48,17 @@ def chunk_files(
                     },
                 }
             )
-
     return chunks
+
+
+def chunk_files(
+    documents: list[dict],
+    chunk_size: int = 1000,
+    chunk_overlap: int = 150,
+) -> list[dict]:
+    """Entry point expected by src.main for chunking ingested files."""
+    return chunk_documents(
+        documents=documents,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+    )
