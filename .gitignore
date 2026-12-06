@@ -1,0 +1,24 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# Secrets & environment variables
+.env
+
+# Local RAG data & temporary clones
+chroma_db/
+temp_repos/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+
+rag_index.db
